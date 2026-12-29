@@ -1,0 +1,1223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>基站 Log 分析工具</title>
+  <script src="{{ url_for('static', filename='plotly-2.35.2.min.js') }}" charset="utf-8"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #f5f6f8; color: #2c3e50;
+    }
+    header {
+      background: #1f3a5f; color: #fff; padding: 14px 24px;
+    }
+    header h1 { font-size: 18px; font-weight: 600; }
+    nav.tabs {
+      display: flex; gap: 4px; background: #fff;
+      border-bottom: 1px solid #dde1e6; padding: 0 16px;
+    }
+    nav.tabs button {
+      border: none; background: none; padding: 12px 20px; font-size: 14px;
+      cursor: pointer; color: #666; border-bottom: 2px solid transparent;
+    }
+    nav.tabs button.active { color: #1f6feb; border-bottom-color: #1f6feb; font-weight: 600; }
+    nav.tabs button:disabled { color: #bbb; cursor: not-allowed; }
+    main { padding: 20px 24px; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .card {
+      background: #fff; border: 1px solid #e3e6ea; border-radius: 8px;
+      padding: 16px 20px; margin-bottom: 18px;
+    }
+    .card h2 { font-size: 15px; margin-bottom: 12px; }
+    .upload-row { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; }
+    .upload-item label { display: block; font-size: 13px; color: #555; margin-bottom: 6px; }
+    .upload-item input[type=file] { font-size: 13px; }
+    button.btn {
+      background: #1f6feb; color: #fff; border: none; border-radius: 6px;
+      padding: 8px 18px; font-size: 14px; cursor: pointer;
+    }
+    button.btn:disabled { background: #9bb8e8; cursor: not-allowed; }
+    button.btn.secondary { background: #fff; color: #1f6feb; border: 1px solid #1f6feb; }
+    #uploadStatus { font-size: 13px; color: #666; margin-left: 8px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-bottom: 12px; }
+    .toolbar label { font-size: 13px; color: #555; }
+    .toolbar select {
+      padding: 5px 8px; font-size: 13px; border: 1px solid #cdd3da;
+      border-radius: 5px; background: #fff;
+    }
+    #chart { width: 100%; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { border: 1px solid #e3e6ea; padding: 5px 8px; text-align: left; white-space: nowrap; }
+    th { background: #f0f3f6; position: sticky; top: 0; }
+    tr.row-match td { background: #fff8c5; }
+    tr.row-current td { background: #ffd88a; }
+    td mark { background: #ffe58a; padding: 0; }
+    .table-wrap { max-height: 420px; overflow: auto; }
+    .pager { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 13px; }
+    .pager button { padding: 4px 12px; }
+    .tag { padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+    .tag-ok { background: #e3f5e9; color: #1a7f37; }
+    .tag-error { background: #fde8e8; color: #c0392b; }
+    .tag-bad { background: #fff3e0; color: #d97a08; }
+    .tag-msg3 { background: #e8f0fe; color: #1f6feb; }
+    .tag-msg5 { background: #f3e8fd; color: #8250df; }
+    .placeholder { color: #999; font-size: 14px; padding: 40px 0; text-align: center; }
+    .modal { display: none; position: fixed; z-index: 100; left: 0; top: 0;
+      width: 100%; height: 100%; background: rgba(0,0,0,0.4); }
+    .modal-content { background: #fff; margin: 4% auto; border-radius: 8px;
+      width: 88%; max-width: 1100px; max-height: 88vh; overflow-y: auto;
+      box-shadow: 0 6px 30px rgba(0,0,0,0.25); }
+    .modal-header { display: flex; justify-content: space-between; align-items: center;
+      padding: 14px 20px; border-bottom: 1px solid #e3e6ea; font-weight: 600; font-size: 15px; }
+    .modal-close { font-size: 24px; cursor: pointer; color: #888; }
+    .modal-close:hover { color: #333; }
+    .modal-body { padding: 16px 20px; }
+    button.btn.small { padding: 3px 10px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header><h1>基站 Log 分析工具</h1></header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="pusch">PUSCH 分析</button>
+    <button class="tab-btn" data-tab="rach">接入流程分析</button>
+    <button class="tab-btn" data-tab="ntn">NTN 参数分析</button>
+    <button class="tab-btn" data-tab="other" disabled>其他分析（预留）</button>
+  </nav>
+
+  <main>
+    <section id="tab-pusch" class="tab-pane active">
+      <div class="card">
+        <h2>加载 Log</h2>
+        <div class="upload-row">
+          <div class="upload-item">
+            <label>基站 Log</label>
+            <input type="file" id="baseLog" multiple>
+          </div>
+          <div class="upload-item">
+            <label>终端 Log</label>
+            <input type="file" id="relayLog" multiple>
+          </div>
+          <div>
+            <button class="btn" id="uploadBtn">上传并解析</button>
+            <span id="uploadStatus"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>频偏分析</h2>
+        <div class="toolbar">
+          <button class="btn secondary" id="downloadBtn">下载 pusch.csv</button>
+          <span id="recordInfo" style="font-size:13px;color:#666;"></span>
+        </div>
+        <div class="toolbar">
+          <label>包类型
+            <select id="filterPacket">
+              <option value="">全部</option>
+              <option value="msg3">msg3</option>
+              <option value="msg5">msg5</option>
+              <option value="pusch">pusch</option>
+            </select>
+          </label>
+          <label>CRC
+            <select id="filterCrc">
+              <option value="">全部</option>
+              <option value="OK">OK</option>
+              <option value="ERROR">ERROR</option>
+              <option value="BAD">BAD</option>
+            </select>
+          </label>
+          <label>RNTI
+            <select id="filterRnti"><option value="">全部</option></select>
+          </label>
+        </div>
+        <div class="toolbar" id="metricSelector">
+          <span style="font-size:13px;color:#555;">绘图指标：</span>
+          <label><input type="checkbox" id="metricAll"> 全部</label>
+          <label><input type="checkbox" class="metric-cb" value="freq_offset_hz" checked> 频偏</label>
+          <label><input type="checkbox" class="metric-cb" value="timing_advance"> 时偏(TA)</label>
+          <label><input type="checkbox" class="metric-cb" value="snr_db"> SNR</label>
+          <label><input type="checkbox" class="metric-cb" value="rssi_dbm"> RSSI</label>
+          <label><input type="checkbox" class="metric-cb" value="crc"> CRC</label>
+        </div>
+        <div id="chart"></div>
+      </div>
+
+      <div class="card">
+        <h2>CSV 数据</h2>
+        <div class="toolbar">
+          <label>表内搜索
+            <input type="text" id="searchText" placeholder="输入文字查找…"
+                   style="padding:5px 8px;font-size:13px;border:1px solid #cdd3da;border-radius:5px;width:220px;">
+          </label>
+          <button class="btn secondary" id="prevMatch">上一个</button>
+          <button class="btn secondary" id="nextMatch">下一个</button>
+          <span id="matchInfo" style="font-size:13px;color:#666;"></span>
+        </div>
+        <div class="table-wrap" id="tableWrap">
+          <table id="dataTable">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <label style="font-size:13px;color:#555;">每页
+            <select id="pageSize">
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="500">500</option>
+              <option value="0">全部（不分页）</option>
+            </select>
+          </label>
+          <button class="btn secondary" id="prevPage">上一页</button>
+          <span id="pageInfo"></span>
+          <button class="btn secondary" id="nextPage">下一页</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-rach" class="tab-pane">
+      <div class="card">
+        <h2>接入流程统计</h2>
+        <div class="toolbar">
+          <button class="btn secondary" onclick="window.location.href='/api/rach/download/sessions'">下载 rach_sessions.csv</button>
+          <button class="btn secondary" onclick="window.location.href='/api/rach/download/events'">下载 rach_events.csv</button>
+          <label>时间对齐（终端侧偏移）
+            <select id="rachOffset"><option value="auto">自动</option></select>
+          </label>
+          <span id="rachInfo" style="font-size:13px;color:#666;"></span>
+        </div>
+        <div id="rachStats" style="display:flex;flex-wrap:wrap;gap:24px;font-size:13px;"></div>
+      </div>
+      <div class="card">
+        <h2>接入泳道时间线（每次接入一条泳道，圆点=基站侧事件，三角=终端侧事件）</h2>
+        <div class="toolbar">
+          <label>结果
+            <select id="rachFilterResult">
+              <option value="">全部</option>
+              <option value="success">success</option>
+              <option value="fail">fail</option>
+              <option value="unknown">unknown</option>
+            </select>
+          </label>
+          <label>泳道显示
+            <select id="rachLaneLimit">
+              <option value="20" selected>最近 20 次</option>
+              <option value="50">最近 50 次</option>
+              <option value="100">最近 100 次</option>
+              <option value="0">全部</option>
+            </select>
+          </label>
+          <label>侧
+            <select id="rachFilterSide">
+              <option value="">全部</option>
+              <option value="base">基站</option>
+              <option value="ue">终端</option>
+            </select>
+          </label>
+          <span style="font-size:12px;color:#888;">提示：泳道较多时可用图上方工具缩放/平移</span>
+        </div>
+        <div id="rachChart"></div>
+      </div>
+      <div class="card" id="rachRampCard" style="display:none;">
+        <h2>终端 preamble 功率攀升（覆盖诊断）</h2>
+        <div id="rachRampChart"></div>
+      </div>
+      <div class="card">
+        <h2>接入会话明细</h2>
+        <div class="toolbar">
+          <label>表内搜索
+            <input type="text" id="rachSearch" placeholder="输入文字查找…"
+                   style="padding:5px 8px;font-size:13px;border:1px solid #cdd3da;border-radius:5px;width:200px;">
+          </label>
+          <button class="btn secondary" id="rachPrevMatch">上一个</button>
+          <button class="btn secondary" id="rachNextMatch">下一个</button>
+          <span id="rachMatchInfo" style="font-size:13px;color:#666;"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="rachTable">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <label style="font-size:13px;color:#555;">每页
+            <select id="rachPageSize">
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="0">全部（不分页）</option>
+            </select>
+          </label>
+          <button class="btn secondary" id="rachPrevPage">上一页</button>
+          <span id="rachPageInfo"></span>
+          <button class="btn secondary" id="rachNextPage">下一页</button>
+        </div>
+      </div>
+    </section>
+    <section id="tab-ntn" class="tab-pane">
+      <div class="card">
+        <h2>NTN 参数总览（来源：终端 log）</h2>
+        <div class="toolbar">
+          <button class="btn secondary" onclick="window.location.href='/api/ntn/download/position'">位置 CSV</button>
+          <button class="btn secondary" onclick="window.location.href='/api/ntn/download/sib31'">SIB31 CSV</button>
+          <button class="btn secondary" onclick="window.location.href='/api/ntn/download/rtt'">RTT CSV</button>
+          <button class="btn secondary" onclick="window.location.href='/api/ntn/download/ta'">TA CSV</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:32px;">
+          <div id="ntnPositionInfo" style="font-size:13px;min-width:300px;"></div>
+          <div id="ntnSib31Info" style="font-size:13px;min-width:300px;"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>时延随时间变化</h2>
+        <div class="toolbar">
+          <label><input type="checkbox" id="ntnShowRtt" checked> RTT 粗略时延 (ms)</label>
+          <label><input type="checkbox" id="ntnShowTa" checked> TA total 精确时延 (ms)</label>
+          <label><input type="checkbox" id="ntnShowCom"> TA com / ue 分量</label>
+        </div>
+        <div id="ntnRttChart" style="width:100%;height:380px;"></div>
+        <div id="ntnTaChart" style="width:100%;height:420px;margin-top:14px;"></div>
+      </div>
+      <div class="card">
+        <h2>TA 精确时延明细</h2>
+        <div class="toolbar">
+          <label>表内搜索
+            <input type="text" id="ntnSearch" placeholder="输入文字查找…"
+                   style="padding:5px 8px;font-size:13px;border:1px solid #cdd3da;border-radius:5px;width:200px;">
+          </label>
+          <button class="btn secondary" id="ntnPrevMatch">上一个</button>
+          <button class="btn secondary" id="ntnNextMatch">下一个</button>
+          <span id="ntnMatchInfo" style="font-size:13px;color:#666;"></span>
+        </div>
+        <div class="table-wrap">
+          <table id="ntnTable"><thead></thead><tbody></tbody></table>
+        </div>
+        <div class="pager">
+          <label style="font-size:13px;color:#555;">每页
+            <select id="ntnPageSize">
+              <option value="50">50</option>
+              <option value="100">100</option>
+              <option value="0">全部（不分页）</option>
+            </select>
+          </label>
+          <button class="btn secondary" id="ntnPrevPage">上一页</button>
+          <span id="ntnPageInfo"></span>
+          <button class="btn secondary" id="ntnNextPage">下一页</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>SIB31 广播历史</h2>
+        <div class="table-wrap" style="max-height:320px;">
+          <table id="ntnSib31Table"><thead></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-other" class="tab-pane">
+      <div class="card placeholder">其他分析，待实现。</div>
+    </section>
+  </main>
+
+  <div id="sessionModal" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <span id="sessionModalTitle"></span>
+        <span class="modal-close" onclick="closeSessionModal()">&times;</span>
+      </div>
+      <div class="modal-body">
+        <div id="sessionFlowChart" style="width:100%;height:360px;"></div>
+        <h3 style="font-size:14px;margin:14px 0 8px;">事件序列</h3>
+        <div class="table-wrap" style="max-height:300px;">
+          <table id="sessionEventTable">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allRows = [];
+    let filteredRows = [];
+    let page = 1;
+    let matchIdxs = [];   // indexes into filteredRows that match the table search
+    let currentMatch = -1;
+
+    function pageSize() {
+      return Number(document.getElementById('pageSize').value); // 0 = show all
+    }
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+      });
+    });
+
+    async function uploadLogs() {
+      const status = document.getElementById('uploadStatus');
+      const btn = document.getElementById('uploadBtn');
+      const form = new FormData();
+      for (const f of document.getElementById('baseLog').files) form.append('base_log', f);
+      for (const f of document.getElementById('relayLog').files) form.append('relay_log', f);
+      if (!form.has('base_log') && !form.has('relay_log')) {
+        status.textContent = '请先选择 log 文件';
+        return;
+      }
+      btn.disabled = true;
+      status.textContent = '加载中，正在上传并解析…';
+      try {
+        const resp = await fetch('/api/upload', { method: 'POST', body: form });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || resp.statusText);
+        status.textContent = `解析完成：${data.record_count} 条记录`;
+        await loadData();
+      } catch (e) {
+        status.textContent = '失败：' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function loadData() {
+      const resp = await fetch('/api/pusch/data');
+      const data = await resp.json();
+      allRows = data.rows;
+      buildRntiOptions();
+      applyFilters();
+      document.getElementById('recordInfo').textContent = `共 ${allRows.length} 条记录`;
+    }
+
+    function buildRntiOptions() {
+      const sel = document.getElementById('filterRnti');
+      const current = sel.value;
+      const rntis = [...new Set(allRows.map(r => r.rnti))].sort((a, b) => a - b);
+      sel.innerHTML = '<option value="">全部</option>' +
+        rntis.map(r => `<option value="${r}">${r}</option>`).join('');
+      sel.value = current;
+    }
+
+    function applyFilters() {
+      const pt = document.getElementById('filterPacket').value;
+      const crc = document.getElementById('filterCrc').value;
+      const rnti = document.getElementById('filterRnti').value;
+      filteredRows = allRows.filter(r =>
+        (!pt || r.packet_type === pt) &&
+        (!crc || r.crc_status === crc) &&
+        (!rnti || r.rnti === rnti));
+      page = 1;
+      renderChart();
+      doSearch(false);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g,
+        c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function doSearch(jumpToFirst = true) {
+      const q = document.getElementById('searchText').value.trim().toLowerCase();
+      matchIdxs = [];
+      if (q) {
+        filteredRows.forEach((r, i) => {
+          if (Object.values(r).some(v => String(v).toLowerCase().includes(q))) matchIdxs.push(i);
+        });
+      }
+      currentMatch = matchIdxs.length ? 0 : -1;
+      updateMatchInfo();
+      renderTable();
+      if (jumpToFirst && currentMatch >= 0) gotoMatch(0);
+    }
+
+    function updateMatchInfo() {
+      const info = document.getElementById('matchInfo');
+      const q = document.getElementById('searchText').value.trim();
+      if (!q) { info.textContent = ''; return; }
+      info.textContent = matchIdxs.length
+        ? `第 ${currentMatch + 1} / ${matchIdxs.length} 个匹配`
+        : '无匹配';
+    }
+
+    function gotoMatch(direction) {
+      if (!matchIdxs.length) return;
+      currentMatch = (currentMatch + direction + matchIdxs.length) % matchIdxs.length;
+      const targetIdx = matchIdxs[currentMatch];
+      const size = pageSize();
+      if (size > 0) page = Math.floor(targetIdx / size) + 1;
+      updateMatchInfo();
+      renderTable();
+      const rowEl = document.querySelector('tr.row-current');
+      if (rowEl) rowEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+
+    const CRC_COLORS = { OK: '#2da44e', ERROR: '#d13438', BAD: '#e8930c' };
+    const CRC_Y = { OK: 1, ERROR: 0, BAD: -1 };
+    const METRICS = {
+      freq_offset_hz: { title: 'PUSCH 频偏随时间变化', yTitle: '频偏 (Hz)', unit: 'Hz', value: r => Number(r.freq_offset_hz) },
+      timing_advance: { title: 'PUSCH 时偏(TA)随时间变化', yTitle: '时偏 TA', unit: '', value: r => Number(r.timing_advance) },
+      snr_db: { title: 'PUSCH SNR 随时间变化', yTitle: 'SNR (dB)', unit: 'dB', value: r => Number(r.snr_db) },
+      rssi_dbm: { title: 'PUSCH RSSI 随时间变化', yTitle: 'RSSI (dBm)', unit: 'dBm', value: r => Number(r.rssi_dbm) },
+      crc: { title: 'PUSCH CRC 结果随时间变化', yTitle: 'CRC', unit: '', value: r => CRC_Y[r.crc_status] },
+    };
+
+    function selectedMetrics() {
+      return [...document.querySelectorAll('.metric-cb:checked')].map(cb => cb.value);
+    }
+
+    function renderChart() {
+      const container = document.getElementById('chart');
+      if (typeof Plotly === 'undefined') {
+        container.innerHTML =
+          '<div class="placeholder">图表库加载失败，请刷新页面重试；表格数据不受影响。</div>';
+        return;
+      }
+      const metrics = selectedMetrics();
+      if (metrics.length === 0) {
+        container.innerHTML = '<div class="placeholder">请至少选择一个绘图指标。</div>';
+        return;
+      }
+      container.innerHTML = metrics.map(m =>
+        `<div id="chart-${m}" style="width:100%;height:420px;"></div>`).join('');
+
+      const groups = {};
+      for (const r of filteredRows) {
+        const isMsg3 = r.packet_type === 'msg3';
+        const key = `${r.crc_status}|${isMsg3 ? 'msg3' : 'other'}`;
+        (groups[key] = groups[key] || []).push(r);
+      }
+
+      for (const metric of metrics) {
+        const cfg = METRICS[metric];
+        const traces = Object.entries(groups).map(([key, rows]) => {
+          const [crc, kind] = key.split('|');
+          const isMsg3 = kind === 'msg3';
+          return {
+            x: rows.map(r => r.timestamp),
+            y: rows.map(cfg.value),
+            mode: 'markers',
+            type: 'scatter',
+            name: `${crc} · ${isMsg3 ? 'msg3' : 'pusch/msg5'}`,
+            marker: {
+              color: CRC_COLORS[crc] || '#888',
+              symbol: isMsg3 ? 'diamond' : 'circle',
+              size: isMsg3 ? 9 : 6,
+              opacity: 0.8,
+            },
+            text: rows.map(r =>
+              `时间: ${r.timestamp}<br>RNTI: ${r.rnti}  TTI: ${r.tti}` +
+              `<br>${cfg.yTitle}: ${cfg.value(r)} ${cfg.unit}` +
+              `<br>CRC: ${r.crc_status} (status=${r.status})` +
+              `<br>包类型: ${r.packet_type}<br>频偏: ${r.freq_offset_hz} Hz  TA: ${r.timing_advance}` +
+              `<br>SNR: ${r.snr_db} dB  RSSI: ${r.rssi_dbm} dBm` +
+              `<br>文件: ${r.filename}:${r.line_no}`),
+            hoverinfo: 'text',
+          };
+        });
+        const layout = {
+          title: cfg.title,
+          xaxis: { title: '时间' },
+          yaxis: metric === 'crc'
+            ? { title: cfg.yTitle, tickvals: [-1, 0, 1], ticktext: ['BAD', 'ERROR', 'OK'], range: [-1.5, 1.5] }
+            : { title: cfg.yTitle, zeroline: true },
+          legend: { orientation: 'h', y: 1.12 },
+          margin: { t: 60 },
+          hovermode: 'closest',
+          showlegend: metric === metrics[0],
+        };
+        Plotly.react(`chart-${metric}`, traces, layout, { responsive: true });
+      }
+    }
+
+    function renderTable() {
+      const table = document.getElementById('dataTable');
+      const columns = ['timestamp', 'filename', 'line_no', 'tti', 'rnti', 'status',
+                       'crc_status', 'packet_type', 'freq_offset_hz', 'timing_advance', 'snr_db', 'rssi_dbm'];
+      table.querySelector('thead').innerHTML =
+        '<tr>' + columns.map(c => `<th>${c}</th>`).join('') + '</tr>';
+      const size = pageSize();
+      const totalPages = size === 0 ? 1 : Math.max(Math.ceil(filteredRows.length / size), 1);
+      const start = size === 0 ? 0 : (page - 1) * size;
+      const rows = size === 0
+        ? filteredRows.map((r, i) => [r, i])
+        : filteredRows.slice(start, start + size).map((r, i) => [r, start + i]);
+      const q = document.getElementById('searchText').value.trim().toLowerCase();
+      const matchSet = new Set(matchIdxs);
+      const currentIdx = currentMatch >= 0 ? matchIdxs[currentMatch] : -1;
+
+      function cellHtml(col, value) {
+        if (col === 'crc_status') return `<span class="tag tag-${value.toLowerCase()}">${value}</span>`;
+        if (col === 'packet_type') return `<span class="tag tag-${value}">${value}</span>`;
+        let text = escapeHtml(value);
+        if (q) {
+          const lower = String(value).toLowerCase();
+          const pos = lower.indexOf(q);
+          if (pos >= 0) {
+            const before = escapeHtml(String(value).slice(0, pos));
+            const hit = escapeHtml(String(value).slice(pos, pos + q.length));
+            const after = escapeHtml(String(value).slice(pos + q.length));
+            text = before + '<mark>' + hit + '</mark>' + after;
+          }
+        }
+        return text;
+      }
+
+      table.querySelector('tbody').innerHTML = rows.map(([r, idx]) => {
+        const cls = idx === currentIdx ? 'row-current' : (matchSet.has(idx) ? 'row-match' : '');
+        return `<tr data-idx="${idx}" class="${cls}">` +
+          columns.map(c => `<td>${cellHtml(c, r[c])}</td>`).join('') + '</tr>';
+      }).join('');
+      document.getElementById('pageInfo').textContent = size === 0
+        ? `全部显示，筛选后 ${filteredRows.length} 条`
+        : `第 ${page} / ${totalPages} 页，筛选后 ${filteredRows.length} 条`;
+      document.getElementById('prevPage').disabled = size === 0 || page <= 1;
+      document.getElementById('nextPage').disabled = size === 0 || page >= totalPages;
+    }
+
+    document.getElementById('uploadBtn').addEventListener('click', uploadLogs);
+    document.getElementById('downloadBtn').addEventListener('click', () => {
+      window.location.href = '/api/pusch/download';
+    });
+    document.getElementById('filterPacket').addEventListener('change', applyFilters);
+    document.getElementById('filterCrc').addEventListener('change', applyFilters);
+    document.getElementById('filterRnti').addEventListener('change', applyFilters);
+    document.getElementById('metricAll').addEventListener('change', (e) => {
+      document.querySelectorAll('.metric-cb').forEach(cb => { cb.checked = e.target.checked; });
+      renderChart();
+    });
+    document.querySelectorAll('.metric-cb').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const all = document.querySelectorAll('.metric-cb');
+        const checked = document.querySelectorAll('.metric-cb:checked');
+        document.getElementById('metricAll').checked = all.length === checked.length;
+        renderChart();
+      });
+    });
+    document.getElementById('prevPage').addEventListener('click', () => {
+      if (page > 1) { page--; renderTable(); }
+    });
+    document.getElementById('nextPage').addEventListener('click', () => {
+      const size = pageSize();
+      if (size > 0 && page < Math.ceil(filteredRows.length / size)) { page++; renderTable(); }
+    });
+    document.getElementById('pageSize').addEventListener('change', () => {
+      page = 1;
+      renderTable();
+    });
+    let searchTimer = null;
+    document.getElementById('searchText').addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => doSearch(true), 250);
+    });
+    document.getElementById('prevMatch').addEventListener('click', () => gotoMatch(-1));
+    document.getElementById('nextMatch').addEventListener('click', () => gotoMatch(1));
+
+    // ==================== RACH tab ====================
+    let rachSessions = [];
+    let rachEvents = [];
+    let rachEventsBySession = {};
+    let rachFiltered = [];
+    let rachPage = 1;
+    let rachMatchIdxs = [];
+    let rachCurrentMatch = -1;
+    let rachOffsetH = 0;
+
+    const RACH_EVENT_COLORS = {
+      prach: '#1f6feb', ce: '#9e6a03', rar: '#8250df', msg3_sched: '#bf8700',
+      msg3_rx: '#1a7f37', conn_req: '#2da44e', msg5: '#12855f',
+      ra_success: '#1a7f37', ra_fail: '#d13438', conn_release: '#6e7781',
+      cr_start: '#d97a08', cr_timeout: '#d13438', rar_timer_start: '#8250df',
+    };
+
+    function parseTs(ts) {
+      // "2026-12-28 07:35:48.194086" -> epoch ms (microseconds truncated)
+      const m = ts.match(/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\.(\d{3})\d*$/);
+      if (m) return new Date(m[1].replace(' ', 'T') + '.' + m[2]).getTime();
+      return new Date(ts.replace(' ', 'T')).getTime();
+    }
+
+    function fmtTs(epochMs) {
+      const d = new Date(epochMs);
+      const p = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,'0')}`;
+    }
+
+    async function loadRachData() {
+      const [s, e] = await Promise.all([
+        fetch('/api/rach/sessions').then(r => r.json()),
+        fetch('/api/rach/events').then(r => r.json()),
+      ]);
+      rachSessions = s.rows;
+      rachEvents = e.rows;
+      rachEventsBySession = {};
+      for (const ev of rachEvents) {
+        (rachEventsBySession[ev.session_id] = rachEventsBySession[ev.session_id] || []).push(ev);
+      }
+      buildOffsetOptions();
+      applyRachOffset();
+    }
+
+    function buildOffsetOptions() {
+      const sel = document.getElementById('rachOffset');
+      for (let h = -12; h <= 12; h++) {
+        const o = document.createElement('option');
+        o.value = String(h);
+        o.textContent = (h >= 0 ? '+' : '') + h + ' 小时';
+        sel.appendChild(o);
+      }
+      sel.addEventListener('change', () => {
+        const v = sel.value;
+        rachOffsetH = v === 'auto' ? detectOffset() : Number(v);
+        renderRachAll();
+      });
+    }
+
+    function detectOffset() {
+      const base = rachSessions.filter(r => r.side === 'base');
+      const ue = rachSessions.filter(r => r.side === 'ue');
+      if (!base.length || !ue.length) return 0;
+      const baseTs = base.map(r => parseTs(r.start_ts)).sort((a, b) => a - b);
+      let best = 0, bestScore = -1;
+      for (let h = -12; h <= 12; h++) {
+        const off = h * 3600e3;
+        let score = 0;
+        for (const u of ue) {
+          const t = parseTs(u.start_ts) + off;
+          let lo = 0, hi = baseTs.length - 1;
+          while (lo < hi) { const mid = (lo + hi) >> 1; if (baseTs[mid] < t) lo = mid + 1; else hi = mid; }
+          let d = Math.abs(baseTs[lo] - t);
+          if (lo > 0) d = Math.min(d, Math.abs(baseTs[lo - 1] - t));
+          if (d < 5000) score++;
+        }
+        if (score > bestScore) { bestScore = score; best = h; }
+      }
+      return best;
+    }
+
+    function applyRachOffset() {
+      const hasBase = rachSessions.some(r => r.side === 'base');
+      const hasUe = rachSessions.some(r => r.side === 'ue');
+      rachOffsetH = (hasBase && hasUe) ? detectOffset() : 0;
+      document.getElementById('rachOffset').value = 'auto';
+      renderRachAll();
+    }
+
+    function alignedTs(ev) {
+      const t = parseTs(ev.timestamp);
+      return ev.side === 'ue' ? t + rachOffsetH * 3600e3 : t;
+    }
+
+    function renderRachAll() {
+      renderRachStats();
+      renderRachChart();
+      renderRachRamp();
+      applyRachFilters();
+    }
+
+    function renderRachStats() {
+      const el = document.getElementById('rachStats');
+      const blocks = [];
+      for (const side of ['base', 'ue']) {
+        const rows = rachSessions.filter(r => r.side === side);
+        if (!rows.length) continue;
+        const ok = rows.filter(r => r.result === 'success');
+        const rate = rows.length ? (100 * ok.length / rows.length).toFixed(1) : '0';
+        const avgPre = (rows.reduce((a, r) => a + Number(r.preamble_count || 0), 0) / rows.length).toFixed(1);
+        const durs = rows.map(r => Number(r.duration_ms)).filter(d => d >= 0);
+        const avgDur = durs.length ? (durs.reduce((a, b) => a + b, 0) / durs.length / 1000).toFixed(1) : '-';
+        blocks.push(`<div><b>${side === 'base' ? '基站侧' : '终端侧'}</b><br>
+          接入尝试: ${rows.length}<br>成功: ${ok.length}（${rate}%）<br>
+          平均 preamble 次数: ${avgPre}<br>平均耗时: ${avgDur} s</div>`);
+      }
+      el.innerHTML = blocks.join('');
+      document.getElementById('rachInfo').textContent =
+        `当前终端侧偏移 ${rachOffsetH >= 0 ? '+' : ''}${rachOffsetH}h，共 ${rachSessions.length} 次接入`;
+    }
+
+    function renderRachChart() {
+      const container = document.getElementById('rachChart');
+      if (typeof Plotly === 'undefined') {
+        container.innerHTML = '<div class="placeholder">图表库加载失败，请刷新页面重试。</div>';
+        return;
+      }
+      const resultFilter = document.getElementById('rachFilterResult').value;
+      const sideFilter = document.getElementById('rachFilterSide').value;
+
+      let sessions = [...rachSessions].sort((a, b) => parseTs(a.start_ts) - parseTs(b.start_ts));
+      if (resultFilter) sessions = sessions.filter(s => s.result === resultFilter);
+      if (sideFilter) sessions = sessions.filter(s => s.side === sideFilter);
+      const laneLimit = Number(document.getElementById('rachLaneLimit').value);
+      if (laneLimit > 0 && sessions.length > laneLimit) sessions = sessions.slice(-laneLimit);
+      if (!sessions.length) {
+        Plotly.react('rachChart', [], { title: '无匹配数据' }, { responsive: true });
+        return;
+      }
+      const laneOf = {};
+      sessions.forEach((s, i) => { laneOf[s.session_id] = i; });
+
+      const groups = {};
+      for (const s of sessions) {
+        for (const ev of (rachEventsBySession[s.session_id] || [])) {
+          if (sideFilter && ev.side !== sideFilter) continue;
+          const key = `${ev.event_type}|${ev.side}`;
+          (groups[key] = groups[key] || []).push([ev, laneOf[s.session_id]]);
+        }
+      }
+      const traces = Object.entries(groups).map(([key, items]) => {
+        const [et, side] = key.split('|');
+        return {
+          x: items.map(([ev]) => alignedTs(ev)),
+          y: items.map(([, lane]) => lane),
+          mode: 'markers', type: 'scatter',
+          name: `${side === 'base' ? '基站' : '终端'}·${et}`,
+          marker: {
+            color: RACH_EVENT_COLORS[et] || '#888',
+            symbol: side === 'base' ? 'circle' : 'triangle-up',
+            size: 7,
+          },
+          text: items.map(([ev, lane]) => {
+            const s = sessions[lane];
+            return `事件: ${et}（${side === 'base' ? '基站侧' : '终端侧'}）<br>` +
+              `会话: ${s.session_id} RNTI: ${s.rnti || '-'} 结果: ${s.result}<br>` +
+              `时间: ${ev.timestamp}（对齐后 ${fmtTs(alignedTs(ev))}）<br>` +
+              `detail: ${ev.detail}<br>文件: ${ev.filename}:${ev.line_no}`;
+          }),
+          hoverinfo: 'text',
+        };
+      });
+      const layout = {
+        title: '接入流程泳道时间线',
+        xaxis: { title: '对齐后时间' },
+        yaxis: {
+          title: '接入会话（按时间排序）',
+          tickfont: { size: 10 },
+          tickvals: sessions.map((_, i) => i),
+          ticktext: sessions.map(s => `${s.session_id}${s.rnti ? ' ' + s.rnti : ''} ${s.result === 'success' ? '✓' : s.result === 'fail' ? '✗' : '?'}`),
+        },
+        legend: { orientation: 'h', y: 1.1 },
+        margin: { t: 60 },
+        hovermode: 'closest',
+      };
+      container.style.height = Math.min(200 + sessions.length * 26, 1200) + 'px';
+      Plotly.react('rachChart', traces, layout, { responsive: true });
+    }
+
+    function renderRachRamp() {
+      const card = document.getElementById('rachRampCard');
+      const pts = [];
+      const resultBySession = {};
+      for (const s of rachSessions) resultBySession[s.session_id] = s.result;
+      for (const ev of rachEvents) {
+        if (ev.side !== 'ue' || ev.event_type !== 'prach') continue;
+        try {
+          const d = JSON.parse(ev.detail);
+          if (d.counter != null && d.pwr != null) {
+            pts.push({ counter: d.counter, pwr: d.pwr, result: resultBySession[ev.session_id] || 'unknown', session: ev.session_id });
+          }
+        } catch (e) { /* skip malformed */ }
+      }
+      if (!pts.length) { card.style.display = 'none'; return; }
+      card.style.display = '';
+      const colors = { success: '#2da44e', fail: '#d13438', unknown: '#9e9e9e' };
+      const traces = Object.entries(colors).map(([res, color]) => {
+        const rows = pts.filter(p => p.result === res);
+        if (!rows.length) return null;
+        return {
+          x: rows.map(p => p.counter),
+          y: rows.map(p => p.pwr),
+          mode: 'markers', type: 'scatter', name: res,
+          marker: { color, size: 6, opacity: 0.6 },
+          text: rows.map(p => `会话: ${p.session}<br>counter: ${p.counter}<br>发射功率: ${p.pwr} dBm`),
+          hoverinfo: 'text',
+        };
+      }).filter(Boolean);
+      const layout = {
+        title: 'preamble 发射功率 vs 攀升次数（终端侧）',
+        xaxis: { title: 'preamble counter', dtick: 1 },
+        yaxis: { title: '发射功率 (dBm)' },
+        margin: { t: 50 },
+      };
+      document.getElementById('rachRampChart').style.height = '380px';
+      Plotly.react('rachRampChart', traces, layout, { responsive: true });
+    }
+
+    // ---- RACH sessions table ----
+    const RACH_COLUMNS = ['session_id', 'side', 'rnti', 'start_ts', 'end_ts', 'duration_ms',
+                          'preamble_count', 'result', 'fail_stage', 'event_count'];
+
+    function applyRachFilters() {
+      const res = document.getElementById('rachFilterResult').value;
+      const side = document.getElementById('rachFilterSide').value;
+      rachFiltered = rachSessions.filter(r =>
+        (!res || r.result === res) && (!side || r.side === side));
+      rachPage = 1;
+      rachDoSearch(false);
+    }
+
+    function rachDoSearch(jumpToFirst = true) {
+      const q = document.getElementById('rachSearch').value.trim().toLowerCase();
+      rachMatchIdxs = [];
+      if (q) {
+        rachFiltered.forEach((r, i) => {
+          if (Object.values(r).some(v => String(v).toLowerCase().includes(q))) rachMatchIdxs.push(i);
+        });
+      }
+      rachCurrentMatch = rachMatchIdxs.length ? 0 : -1;
+      rachUpdateMatchInfo();
+      renderRachTable();
+      if (jumpToFirst && rachCurrentMatch >= 0) rachGotoMatch(0);
+    }
+
+    function rachUpdateMatchInfo() {
+      const info = document.getElementById('rachMatchInfo');
+      const q = document.getElementById('rachSearch').value.trim();
+      info.textContent = q ? (rachMatchIdxs.length ? `第 ${rachCurrentMatch + 1} / ${rachMatchIdxs.length} 个匹配` : '无匹配') : '';
+    }
+
+    function rachGotoMatch(direction) {
+      if (!rachMatchIdxs.length) return;
+      rachCurrentMatch = (rachCurrentMatch + direction + rachMatchIdxs.length) % rachMatchIdxs.length;
+      const size = Number(document.getElementById('rachPageSize').value);
+      if (size > 0) rachPage = Math.floor(rachMatchIdxs[rachCurrentMatch] / size) + 1;
+      rachUpdateMatchInfo();
+      renderRachTable();
+      const rowEl = document.querySelector('#rachTable tr.row-current');
+      if (rowEl) rowEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+
+    function renderRachTable() {
+      const table = document.getElementById('rachTable');
+      table.querySelector('thead').innerHTML = '<tr>' + RACH_COLUMNS.map(c => `<th>${c}</th>`).join('') + '<th>操作</th></tr>';
+      const size = Number(document.getElementById('rachPageSize').value);
+      const totalPages = size === 0 ? 1 : Math.max(Math.ceil(rachFiltered.length / size), 1);
+      const start = size === 0 ? 0 : (rachPage - 1) * size;
+      const rows = (size === 0 ? rachFiltered : rachFiltered.slice(start, start + size))
+        .map((r, i) => [r, size === 0 ? i : start + i]);
+      const q = document.getElementById('rachSearch').value.trim().toLowerCase();
+      const matchSet = new Set(rachMatchIdxs);
+      const currentIdx = rachCurrentMatch >= 0 ? rachMatchIdxs[rachCurrentMatch] : -1;
+
+      table.querySelector('tbody').innerHTML = rows.map(([r, idx]) => {
+        const cls = idx === currentIdx ? 'row-current' : (matchSet.has(idx) ? 'row-match' : '');
+        return `<tr data-idx="${idx}" class="${cls}">` + RACH_COLUMNS.map(c => {
+          let v = escapeHtml(r[c]);
+          if (c === 'result') v = `<span class="tag tag-${r.result === 'success' ? 'ok' : r.result === 'fail' ? 'error' : 'bad'}">${r.result}</span>`;
+          if (q && c !== 'result') {
+            const lower = String(r[c]).toLowerCase();
+            const pos = lower.indexOf(q);
+            if (pos >= 0) {
+              v = escapeHtml(String(r[c]).slice(0, pos)) + '<mark>' +
+                  escapeHtml(String(r[c]).slice(pos, pos + q.length)) + '</mark>' +
+                  escapeHtml(String(r[c]).slice(pos + q.length));
+            }
+          }
+          return `<td>${v}</td>`;
+        }).join('') +
+          `<td><button class="btn secondary small" onclick="openSessionModal('${r.session_id}')">查看</button></td></tr>`;
+      }).join('');
+      document.getElementById('rachPageInfo').textContent = size === 0
+        ? `全部显示，筛选后 ${rachFiltered.length} 条`
+        : `第 ${rachPage} / ${totalPages} 页，筛选后 ${rachFiltered.length} 条`;
+      document.getElementById('rachPrevPage').disabled = size === 0 || rachPage <= 1;
+      document.getElementById('rachNextPage').disabled = size === 0 || rachPage >= totalPages;
+    }
+
+    document.getElementById('rachFilterResult').addEventListener('change', () => { renderRachChart(); applyRachFilters(); });
+    document.getElementById('rachFilterSide').addEventListener('change', () => { renderRachChart(); applyRachFilters(); });
+    document.getElementById('rachLaneLimit').addEventListener('change', renderRachChart);
+    document.getElementById('rachPrevPage').addEventListener('click', () => { if (rachPage > 1) { rachPage--; renderRachTable(); } });
+    document.getElementById('rachNextPage').addEventListener('click', () => {
+      const size = Number(document.getElementById('rachPageSize').value);
+      if (size > 0 && rachPage < Math.ceil(rachFiltered.length / size)) { rachPage++; renderRachTable(); }
+    });
+    document.getElementById('rachPageSize').addEventListener('change', () => { rachPage = 1; renderRachTable(); });
+    let rachSearchTimer = null;
+    document.getElementById('rachSearch').addEventListener('input', () => {
+      clearTimeout(rachSearchTimer);
+      rachSearchTimer = setTimeout(() => rachDoSearch(true), 250);
+    });
+    document.getElementById('rachPrevMatch').addEventListener('click', () => rachGotoMatch(-1));
+    document.getElementById('rachNextMatch').addEventListener('click', () => rachGotoMatch(1));
+
+    // ---- per-session detail modal ----
+    function openSessionModal(sessionId) {
+      const s = rachSessions.find(r => r.session_id === sessionId);
+      if (!s) return;
+      const evs = (rachEventsBySession[sessionId] || [])
+        .slice().sort((a, b) => alignedTs(a) - alignedTs(b));
+      document.getElementById('sessionModalTitle').textContent =
+        `${s.session_id}  RNTI: ${s.rnti || '-'}  结果: ${s.result}${s.fail_stage ? ' / ' + s.fail_stage : ''}` +
+        `  （${s.start_ts} → ${s.end_ts}）`;
+      document.getElementById('sessionModal').style.display = 'block';
+      renderSessionFlow(evs, s);
+      renderSessionEventTable(evs);
+    }
+
+    function closeSessionModal() {
+      document.getElementById('sessionModal').style.display = 'none';
+    }
+    window.addEventListener('click', (e) => {
+      if (e.target.id === 'sessionModal') closeSessionModal();
+    });
+
+    function renderSessionFlow(evs, s) {
+      if (typeof Plotly === 'undefined') return;
+      const startMs = parseTs(s.start_ts) + (s.side === 'ue' ? rachOffsetH * 3600e3 : 0);
+      const traces = [];
+      for (const side of ['base', 'ue']) {
+        const rows = evs.filter(e => e.side === side);
+        if (!rows.length) continue;
+        const laneY = side === 'base' ? 0 : 1;
+        traces.push({
+          x: rows.map(e => alignedTs(e) - startMs),
+          y: rows.map(() => laneY),
+          mode: 'markers+lines+text', type: 'scatter',
+          name: side === 'base' ? '基站侧' : '终端侧',
+          marker: {
+            color: rows.map(e => RACH_EVENT_COLORS[e.event_type] || '#888'),
+            size: 11,
+            line: { color: '#fff', width: 1 },
+          },
+          text: rows.map(e => e.event_type),
+          textposition: 'top center',
+          textfont: { size: 10 },
+          customdata: rows.map(e => e),
+          hovertemplate: rows.map(e =>
+            `事件: ${e.event_type}<br>时间: ${e.timestamp}<br>detail: ${e.detail}<br>行号: ${e.filename}:${e.line_no}<extra></extra>`),
+        });
+      }
+      const layout = {
+        title: '接入过程流程图（横轴：相对会话开始的毫秒数；事件按时间先后排列）',
+        xaxis: { title: '相对时间 (ms)' },
+        yaxis: {
+          tickvals: [0, 1], ticktext: ['基站侧', '终端侧'],
+          range: [-0.6, 1.9], showgrid: false,
+        },
+        showlegend: true,
+        margin: { t: 55, b: 45 },
+        hovermode: 'closest',
+      };
+      Plotly.react('sessionFlowChart', traces, layout, { responsive: true });
+    }
+
+    function renderSessionEventTable(evs) {
+      const cols = ['timestamp', 'side', 'event_type', 'rnti', 'tti', 'line_no', 'detail'];
+      const table = document.getElementById('sessionEventTable');
+      table.querySelector('thead').innerHTML = '<tr>' + cols.map(c => `<th>${c}</th>`).join('') + '</tr>';
+      table.querySelector('tbody').innerHTML = evs.map(e =>
+        '<tr>' + cols.map(c => `<td>${escapeHtml(e[c] ?? '')}</td>`).join('') + '</tr>'
+      ).join('');
+    }
+
+    // ==================== NTN tab ====================
+    let ntnPosition = [];
+    let ntnSib31 = [];
+    let ntnRtt = [];
+    let ntnTa = [];
+    let ntnPage = 1;
+    let ntnMatchIdxs = [];
+    let ntnCurrentMatch = -1;
+
+    const NTN_TA_COLUMNS = ['timestamp', 'ta_total', 'ta_total_ms', 'ta_com', 'ta_ue',
+                            'nta_com', 'dis', 'filename', 'line_no'];
+
+    async function loadNtnData() {
+      const [pos, sib, rtt, ta] = await Promise.all([
+        fetch('/api/ntn/position').then(r => r.json()),
+        fetch('/api/ntn/sib31').then(r => r.json()),
+        fetch('/api/ntn/rtt').then(r => r.json()),
+        fetch('/api/ntn/ta').then(r => r.json()),
+      ]);
+      ntnPosition = pos.rows;
+      ntnSib31 = sib.rows;
+      ntnRtt = rtt.rows;
+      ntnTa = ta.rows;
+      renderNtnInfo();
+      renderNtnCharts();
+      ntnDoSearch(false);
+      renderNtnSib31Table();
+    }
+
+    function renderNtnInfo() {
+      const posEl = document.getElementById('ntnPositionInfo');
+      const sibEl = document.getElementById('ntnSib31Info');
+      const p = ntnPosition[ntnPosition.length - 1];
+      posEl.innerHTML = p ? `<b>设置的终端位置</b><br>
+        纬度: ${p.latitude_deg}°　经度: ${p.longitude_deg}°<br>
+        高度: ${p.height_m} m<br>
+        ECEF: (${p.ecef_x_m}, ${p.ecef_y_m}, ${p.ecef_z_m}) m<br>
+        GNSS 模式: ${p.gnss_mode}（0=手动设置）<br>
+        记录时间: ${p.timestamp}<br>
+        来源: ${p.filename}:${p.line_no}（共 ${ntnPosition.length} 条记录）`
+        : '终端位置：无数据（请上传终端 log）';
+      const s = ntnSib31[ntnSib31.length - 1];
+      sibEl.innerHTML = s ? `<b>广播 SIB31 内容（最新一条）</b><br>
+        公共 TA (ntaCom): ${s.ta_common}<br>
+        卫星位置: (${s.pos_x}, ${s.pos_y}, ${s.pos_z})<br>
+        extra: ${s.extra1} / ${s.extra2} / ${s.extra3}<br>
+        T317End: ${s.t317_end}<br>
+        接收时间: ${s.timestamp}<br>
+        来源: ${s.filename}:${s.line_no}（共 ${ntnSib31.length} 条记录）`
+        : 'SIB31：无数据（请上传终端 log）';
+    }
+
+    function renderNtnCharts() {
+      if (typeof Plotly === 'undefined') return;
+      const showRtt = document.getElementById('ntnShowRtt').checked;
+      const showTa = document.getElementById('ntnShowTa').checked;
+      const showCom = document.getElementById('ntnShowCom').checked;
+
+      const rttTraces = showRtt ? [{
+        x: ntnRtt.map(r => r.timestamp),
+        y: ntnRtt.map(r => Number(r.rtt_ms)),
+        mode: 'lines+markers', type: 'scatter', name: 'RTT 粗略时延',
+        line: { color: '#1f6feb' }, marker: { size: 4 },
+        text: ntnRtt.map(r => `时间: ${r.timestamp}<br>RTT: ${r.rtt_ms} ms<br>${r.filename}:${r.line_no}`),
+        hoverinfo: 'text',
+      }] : [];
+      Plotly.react('ntnRttChart', rttTraces, {
+        title: 'RTT 粗略时延（ntn rtt，单位 ms）',
+        xaxis: { title: '时间（终端本地）' },
+        yaxis: { title: 'RTT (ms)' },
+        margin: { t: 50 },
+      }, { responsive: true });
+
+      const taTraces = [];
+      if (showTa) {
+        taTraces.push({
+          x: ntnTa.map(r => r.timestamp),
+          y: ntnTa.map(r => Number(r.ta_total_ms)),
+          mode: 'lines+markers', type: 'scatter', name: 'TA total 精确时延',
+          line: { color: '#2da44e' }, marker: { size: 4 },
+          text: ntnTa.map(r =>
+            `时间: ${r.timestamp}<br>TA total: ${r.ta_total}（1/1.92M s）= ${r.ta_total_ms} ms` +
+            `<br>com: ${r.ta_com}  ue: ${r.ta_ue}<br>ntaCom: ${r.nta_com}  dis: ${r.dis}` +
+            `<br>${r.filename}:${r.line_no}`),
+          hoverinfo: 'text',
+        });
+      }
+      if (showCom) {
+        for (const [key, label, color] of [['ta_com', 'TA com 分量', '#d97a08'], ['ta_ue', 'TA ue 分量', '#8250df']]) {
+          taTraces.push({
+            x: ntnTa.map(r => r.timestamp),
+            y: ntnTa.map(r => Number(r[key]) / 1.92e6 * 1000),
+            mode: 'lines', type: 'scatter', name: label + ' (ms)',
+            line: { color, dash: 'dot' },
+            hoverinfo: 'x+y+name',
+          });
+        }
+      }
+      Plotly.react('ntnTaChart', taTraces, {
+        title: 'TA total 精确时延（原始单位 1/1.92M 秒，已换算为 ms）',
+        xaxis: { title: '时间（终端本地）' },
+        yaxis: { title: '时延 (ms)' },
+        legend: { orientation: 'h', y: 1.12 },
+        margin: { t: 60 },
+      }, { responsive: true });
+    }
+
+    function renderNtnSib31Table() {
+      const cols = ['timestamp', 'ta_common', 'pos_x', 'pos_y', 'pos_z',
+                    'extra1', 'extra2', 'extra3', 't317_end', 'filename', 'line_no'];
+      const table = document.getElementById('ntnSib31Table');
+      table.querySelector('thead').innerHTML = '<tr>' + cols.map(c => `<th>${c}</th>`).join('') + '</tr>';
+      table.querySelector('tbody').innerHTML = ntnSib31.map(r =>
+        '<tr>' + cols.map(c => `<td>${escapeHtml(r[c])}</td>`).join('') + '</tr>').join('');
+    }
+
+    function ntnDoSearch(jumpToFirst = true) {
+      const q = document.getElementById('ntnSearch').value.trim().toLowerCase();
+      ntnMatchIdxs = [];
+      if (q) {
+        ntnTa.forEach((r, i) => {
+          if (Object.values(r).some(v => String(v).toLowerCase().includes(q))) ntnMatchIdxs.push(i);
+        });
+      }
+      ntnCurrentMatch = ntnMatchIdxs.length ? 0 : -1;
+      ntnUpdateMatchInfo();
+      renderNtnTable();
+      if (jumpToFirst && ntnCurrentMatch >= 0) ntnGotoMatch(0);
+    }
+
+    function ntnUpdateMatchInfo() {
+      const info = document.getElementById('ntnMatchInfo');
+      const q = document.getElementById('ntnSearch').value.trim();
+      info.textContent = q ? (ntnMatchIdxs.length ? `第 ${ntnCurrentMatch + 1} / ${ntnMatchIdxs.length} 个匹配` : '无匹配') : '';
+    }
+
+    function ntnGotoMatch(direction) {
+      if (!ntnMatchIdxs.length) return;
+      ntnCurrentMatch = (ntnCurrentMatch + direction + ntnMatchIdxs.length) % ntnMatchIdxs.length;
+      const size = Number(document.getElementById('ntnPageSize').value);
+      if (size > 0) ntnPage = Math.floor(ntnMatchIdxs[ntnCurrentMatch] / size) + 1;
+      ntnUpdateMatchInfo();
+      renderNtnTable();
+      const rowEl = document.querySelector('#ntnTable tr.row-current');
+      if (rowEl) rowEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+
+    function renderNtnTable() {
+      const table = document.getElementById('ntnTable');
+      table.querySelector('thead').innerHTML = '<tr>' + NTN_TA_COLUMNS.map(c => `<th>${c}</th>`).join('') + '</tr>';
+      const size = Number(document.getElementById('ntnPageSize').value);
+      const totalPages = size === 0 ? 1 : Math.max(Math.ceil(ntnTa.length / size), 1);
+      const start = size === 0 ? 0 : (ntnPage - 1) * size;
+      const rows = (size === 0 ? ntnTa : ntnTa.slice(start, start + size))
+        .map((r, i) => [r, size === 0 ? i : start + i]);
+      const q = document.getElementById('ntnSearch').value.trim().toLowerCase();
+      const matchSet = new Set(ntnMatchIdxs);
+      const currentIdx = ntnCurrentMatch >= 0 ? ntnMatchIdxs[ntnCurrentMatch] : -1;
+
+      table.querySelector('tbody').innerHTML = rows.map(([r, idx]) => {
+        const cls = idx === currentIdx ? 'row-current' : (matchSet.has(idx) ? 'row-match' : '');
+        return `<tr class="${cls}">` + NTN_TA_COLUMNS.map(c => {
+          let v = escapeHtml(r[c]);
+          if (q) {
+            const lower = String(r[c]).toLowerCase();
+            const pos = lower.indexOf(q);
+            if (pos >= 0) {
+              v = escapeHtml(String(r[c]).slice(0, pos)) + '<mark>' +
+                  escapeHtml(String(r[c]).slice(pos, pos + q.length)) + '</mark>' +
+                  escapeHtml(String(r[c]).slice(pos + q.length));
+            }
+          }
+          return `<td>${v}</td>`;
+        }).join('') + '</tr>';
+      }).join('');
+      document.getElementById('ntnPageInfo').textContent = size === 0
+        ? `全部显示，共 ${ntnTa.length} 条`
+        : `第 ${ntnPage} / ${totalPages} 页，共 ${ntnTa.length} 条`;
+      document.getElementById('ntnPrevPage').disabled = size === 0 || ntnPage <= 1;
+      document.getElementById('ntnNextPage').disabled = size === 0 || ntnPage >= totalPages;
+    }
+
+    document.getElementById('ntnShowRtt').addEventListener('change', renderNtnCharts);
+    document.getElementById('ntnShowTa').addEventListener('change', renderNtnCharts);
+    document.getElementById('ntnShowCom').addEventListener('change', renderNtnCharts);
+    document.getElementById('ntnPrevPage').addEventListener('click', () => { if (ntnPage > 1) { ntnPage--; renderNtnTable(); } });
+    document.getElementById('ntnNextPage').addEventListener('click', () => {
+      const size = Number(document.getElementById('ntnPageSize').value);
+      if (size > 0 && ntnPage < Math.ceil(ntnTa.length / size)) { ntnPage++; renderNtnTable(); }
+    });
+    document.getElementById('ntnPageSize').addEventListener('change', () => { ntnPage = 1; renderNtnTable(); });
+    let ntnSearchTimer = null;
+    document.getElementById('ntnSearch').addEventListener('input', () => {
+      clearTimeout(ntnSearchTimer);
+      ntnSearchTimer = setTimeout(() => ntnDoSearch(true), 250);
+    });
+    document.getElementById('ntnPrevMatch').addEventListener('click', () => ntnGotoMatch(-1));
+    document.getElementById('ntnNextMatch').addEventListener('click', () => ntnGotoMatch(1));
+
+    loadNtnData();
+    loadRachData();
+    loadData();
+  </script>
+</body>
+</html>
